@@ -1952,6 +1952,7 @@ window._i18n.hu = {
   'settings.desc.KANBAN_WIP_WARN_COLOR':       'A WIP-badge színe a figyelmeztetési küszöb (WARN_PCT) felett, limit előtt.',
   'settings.desc.KANBAN_WIP_FULL_COLOR':       'A WIP-badge színe, amikor az oszlop pontosan a limiten áll.',
   'settings.desc.KANBAN_WIP_OVER_COLOR':       'A WIP-badge színe, amikor az oszlop túllépte a limitet.',
+  'settings.desc.KANBAN_WAITING_REASON_MODE': 'Mi történjen, ha egy ÜGYNÖK indoklás nélkül tesz egy kártyát waiting-be (a mozgatás nem hoz "wait" várakozási okot, a kártyán nincs ilyen ok, és az elmúlt 30 percben nincs rajta nem-rendszer komment). warn (alapértelmezés) = a mozgatás lefut, a válasz warning: "no_waiting_reason" mezőt kap, és rendszer-komment kerül a kártyára; block = a mozgatás 409-cel elutasítva, a kártya nem változik. Ember vagy tulajdonos mozgatására nem vonatkozik. Csak a két HTTP-útvonal (move, PUT) futtatja; a /api/board saját szabályú.',
   'settings.desc.KANBAN_ARCHIVE_DONE_DAYS':    'Ennyi napnál régebbi "done" kártyák automatikusan archiválódnak a listKanbanCards() hívásakor.',
   'settings.desc.KANBAN_AGING_WARN_H':         'Ennyi óra inaktivitás után jelenik meg az első (sárga) aging-jelzés a kártyán.',
   'settings.desc.KANBAN_AGING_CAUTION_H':      'Ennyi óra inaktivitás után vált narancssárgára az aging-jelzés.',

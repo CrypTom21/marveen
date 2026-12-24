@@ -466,6 +466,18 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
     secret: false,
     requiresRestart: false,
   },
+  // --- Kanban waiting-reason gate (KANBANWAITREASON1224, card 4d1e768e): an agent's waiting says what it waits for ---
+  {
+    key: 'KANBAN_WAITING_REASON_MODE',
+    type: 'string',
+    default: 'warn',
+    valueSet: ['warn', 'block'],
+    description: 'Mi történjen, ha egy ÜGYNÖK indoklás nélkül tesz egy kártyát waiting-be (a mozgatás nem hoz "wait" várakozási okot, a kártyán nincs ilyen ok, és az elmúlt 30 percben nincs rajta nem-rendszer komment). warn (alapértelmezés) = a mozgatás lefut, a válasz warning: "no_waiting_reason" mezőt kap, és rendszer-komment kerül a kártyára; block = a mozgatás 409-cel elutasítva, a kártya nem változik. Ember vagy tulajdonos mozgatására nem vonatkozik. Csak a két HTTP-útvonal (move, PUT) futtatja; a /api/board saját szabályú.',
+    module: 'kanban',
+    secret: false,
+    requiresRestart: false,
+    loosens: (oldValue: string, newValue: string) => oldValue.trim() === 'block' && newValue.trim() !== 'block',
+  },
   {
     key: 'KANBAN_ARCHIVED_MAX_ROWS',
     type: 'int',

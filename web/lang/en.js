@@ -1353,6 +1353,7 @@ window._i18n.en = {
   'settings.desc.KANBAN_WIP_WARN_COLOR':       'WIP badge color above the warning threshold (WARN_PCT), before the limit.',
   'settings.desc.KANBAN_WIP_FULL_COLOR':       'WIP badge color when the column is exactly at the limit.',
   'settings.desc.KANBAN_WIP_OVER_COLOR':       'WIP badge color when the column has exceeded the limit.',
+  'settings.desc.KANBAN_WAITING_REASON_MODE': 'What happens when an AGENT moves a card into waiting without a reason (no "wait" reason in the move, none on the card, and no non-system comment in the last 30 minutes). warn (default) = the move succeeds, the response carries warning: "no_waiting_reason" and a system comment lands on the card; block = the move is refused with 409 and the card is unchanged. A human or owner move is exempt. Only the two HTTP routes (move, PUT) run it; /api/board has its own rules.',
   'settings.desc.KANBAN_ARCHIVE_DONE_DAYS':    'Cards in "done" older than this many days are automatically archived when listKanbanCards() is called.',
   'settings.desc.KANBAN_AGING_WARN_H':         'Hours of inactivity after which the first (yellow) aging indicator appears on a card.',
   'settings.desc.KANBAN_AGING_CAUTION_H':      'Hours of inactivity after which the aging indicator turns orange.',

@@ -12,7 +12,7 @@ import {
   addLabelToCard, removeLabelFromCard, getLabelsForAllCards, getLabelsForCard,
   addCardBlocker, removeCardBlocker, getBlockersForCard, getBlockedByCard, getCardsUnblockedBy, getLatestDoneTransitionAt,
   getBlockersForAllCards, blockerWouldCycle, parentWouldCycle,
-  claimKanbanCard, releaseKanbanCardClaim, isKanbanClaimActive, unblockDependentsOf, getDoneEvidence,
+  claimKanbanCard, releaseKanbanCardClaim, isKanbanClaimActive, unblockDependentsOf, getDoneEvidence, countRecentNonSystemComments,
   KANBAN_CLAIM_DEFAULT_TTL_SEC, KANBAN_CLAIM_MIN_TTL_SEC, KANBAN_CLAIM_MAX_TTL_SEC,
   type KanbanCard,
   validateKanbanWaitReason, setKanbanWaitReason,
@@ -715,6 +715,65 @@ export function statusChangeExtras(
   return extras
 }
 
+// Waiting-reason gate (KANBANWAITREASON1224, card 4d1e768e). An AGENT that moves a card into waiting should say what it
+// waits for (an owner decision, an external event, another card, a date). The structured form is the move's `wait`
+// (or PUT /wait); the agent recipe writes the question as a comment first and moves right after, so a non-system,
+// non-automated comment in the last KANBAN_WAITING_REASON_WINDOW_SEC counts as the reason too, and so does a wait
+// reason already on the card. A human or owner move is exempt (the same isAgentActor test as the done-evidence rule
+// above). Soft by default: the move goes through, the answer carries `warning: "no_waiting_reason"` and a system
+// comment lands on the card. KANBAN_WAITING_REASON_MODE=block (hot-reloaded) refuses with 409, the card unchanged.
+// Anything but `block` reads as `warn`: a typo must not start refusing. Only the two HTTP routes (POST /move, PUT)
+// run it; /api/board has its own rules, and the card script writing the DB directly is outside it.
+export type KanbanGateMode = 'warn' | 'block'
+// Kept equal to db.ts WAITING_REASON_WINDOW_SEC (the audit's window); a test pins the two together.
+// A literal, not an import: several suites mock db.js without that export, and a module-level read would throw.
+export const KANBAN_WAITING_REASON_WINDOW_SEC = 30 * 60
+
+export function kanbanWaitingReasonMode(): KanbanGateMode {
+  try {
+    return String(getEffectiveSettingValue('KANBAN_WAITING_REASON_MODE')).trim().toLowerCase() === 'block' ? 'block' : 'warn'
+  } catch {
+    return 'warn'
+  }
+}
+
+export function kanbanWaitingGate(
+  id: string,
+  before: Pick<KanbanCard, 'status' | 'wait_kind'> | undefined,
+  newStatus: unknown,
+  actor: string | undefined,
+  opts: { reasonGiven: boolean },
+): { mode: KanbanGateMode } | null {
+  if (!before || before.status === 'waiting' || newStatus !== 'waiting') return null
+  if (!isAgentActor(actor) || opts.reasonGiven || before.wait_kind) return null
+  try {
+    if (countRecentNonSystemComments(id, KANBAN_WAITING_REASON_WINDOW_SEC) > 0) return null
+    return { mode: kanbanWaitingReasonMode() }
+  } catch (err) {
+    // A failed check must never stop a move: no gate rather than a 500.
+    logger.warn({ err, id }, 'Kanban waiting-reason check failed (treated as no warning)')
+    return null
+  }
+}
+
+const KANBAN_WAITING_GATE_COMMENT = 'Automatikus jelzés: a kártya indoklás nélkül került waiting-be. A mozgatás nem hozott várakozási okot (wait), és az elmúlt 30 percben nincs rajta komment. Írd meg, mire vár (kire, milyen külső eseményre, melyik kártyára vagy dátumra); ha nincs külső ok, a kártya nem waiting.'
+const KANBAN_WAITING_GATE_REFUSAL = 'A kártya indoklás nélkül nem kerülhet waiting-be (KANBAN_WAITING_REASON_MODE=block). Add meg a "wait" mezőt (mire vár), vagy írj előbb kommentet a kártyára. A kártya nem változott.'
+
+export function kanbanWaitingGateRefusal(): Record<string, unknown> {
+  return { error: 'waiting_reason_required', warning: 'no_waiting_reason', mode: 'block', note: KANBAN_WAITING_GATE_REFUSAL }
+}
+
+// After a move the gate let through: the system comment on the card, and the answer field.
+export function kanbanWaitingGateWarn(id: string, actor?: string | null): Record<string, unknown> {
+  try {
+    addKanbanComment(id, 'system', KANBAN_WAITING_GATE_COMMENT, { automated: true })
+  } catch (err) {
+    logger.warn({ err, id }, 'Kanban waiting-reason comment failed (card move still succeeded)')
+  }
+  logger.warn({ id, actor }, 'Kanban card moved to waiting without a reason')
+  return { warning: 'no_waiting_reason' }
+}
+
 // Parses the optional claim TTL. undefined -> the default; anything that is not
 // a whole number of seconds inside the bounds -> null (the route answers 400
 // naming the bounds, rather than silently clamping a value the caller chose).
@@ -1339,6 +1398,9 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
     // dispatch path (KARTYADISPATCH1010). writeKanbanCard applies the shared
     // dispatched_at clear; no fireKanbanDispatch call belongs here.
     const before = getKanbanCard(id)
+    // KANBANWAITREASON1224: the PUT carries no wait reason; only a comment or a reason already on the card counts.
+    const putGate = kanbanWaitingGate(id, before, data.status, who.actor, { reasonGiven: false })
+    if (putGate?.mode === 'block') { json(res, kanbanWaitingGateRefusal(), 409); return true }
     const written = writeKanbanCard(id, data, who.actor, expectedVersion)
     if (written.ok) {
       const after = getKanbanCard(id)
@@ -1354,6 +1416,7 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
         } : {}),
         ...archivedNote(after),
         ...statusChangeExtras(id, before, data.status ?? before?.status, who.actor),
+        ...(putGate ? kanbanWaitingGateWarn(id, who.actor) : {}),
       })
       return true
     }
@@ -1571,6 +1634,12 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
         if (blockerWouldCycle(id, blockerId)) { json(res, { error: 'Ez a kapcsolat kört zárna be' }, 409); return true }
       }
     }
+    // KANBANWAITREASON1224: before the write, so a block leaves the card unchanged. With expected_status set and not
+    // holding, the conflict below wins (the gate looks only at a real transition from the row as read now).
+    const moveGate = hasExpected && before && before.status !== expected_status
+      ? null
+      : kanbanWaitingGate(id, before, effectiveStatus, who.actor, { reasonGiven: reason !== null })
+    if (moveGate?.mode === 'block') { json(res, kanbanWaitingGateRefusal(), 409); return true }
     if (moveKanbanCard(id, effectiveStatus, sort_order ?? 0, who.actor, moveOpts)) {
       if (reason) setKanbanWaitReason(id, reason)
       // Wake the assigned agent once when the card enters in_progress -- unless
@@ -1590,6 +1659,7 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
         } : {}),
         ...archivedNote(moved),
         ...statusChangeExtras(id, before, effectiveStatus, who.actor, { evidenceGiven: hasEvidence }),
+        ...(moveGate ? kanbanWaitingGateWarn(id, who.actor) : {}),
       })
       return true
     }
