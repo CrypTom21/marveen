@@ -254,7 +254,7 @@ export function kanbanMoveInstructions(id: string, target: string): string {
     `     ${api} kanban-assign ${card} ${shellWord(escalateTo)} --actor ${target}`,
     `  c) Csak EZUTÁN állítsd a kártyát waiting-re:`,
     `     ${api} kanban-move ${card} waiting --actor ${target} --expected-status in_progress`,
-    `     ("FAIL: HTTP 409"-nél ugyanaz a teendő, mint fent).`,
+    `     ("FAIL: HTTP 409" és "status_conflict"-nél ugyanaz a teendő, mint fent. "waiting_reason_required"-nél a kártyán nincs friss indoklás: előbb az a) lépés kommentje, utána ismételd meg ezt a hívást).`,
     isMainAgent
       ? `Ez azért kritikus, mert ${OWNER_NAME} nem tudja kitalálni a dashboardon hogy egy nála maradt/rossz-assignee-jű, homályos kártya rá vár -- explicit átadás + explicit kérdés nélkül a felelősség-váltás elvész.`
       : `FONTOS: ${OWNER_NAME}-hez (az operátorhoz) EGYENESEN NE told át a kártyát, még ha a blokk végül tőle igényel is döntést -- ${MAIN_AGENT_ID} a delegálód, ő triázsol és ő dönti el, hogy tovább kell-e ${OWNER_NAME}-hez eszkalálnia. Ez azért kritikus, mert ${MAIN_AGENT_ID} nem tudja kitalálni a dashboardon hogy egy nála maradt/rossz-assignee-jű kártya rá vár -- explicit átadás + explicit kérdés nélkül a felelősség-váltás elvész.`,
@@ -1399,7 +1399,9 @@ export async function tryHandleKanban(ctx: RouteContext): Promise<boolean> {
     // dispatched_at clear; no fireKanbanDispatch call belongs here.
     const before = getKanbanCard(id)
     // KANBANWAITREASON1224: the PUT carries no wait reason; only a comment or a reason already on the card counts.
-    const putGate = kanbanWaitingGate(id, before, data.status, who.actor, { reasonGiven: false })
+    // A stale expected version wins over the gate (as status_conflict does on /move): the caller re-reads first.
+    const putStale = expectedVersion !== undefined && before !== undefined && before !== null && before.version !== expectedVersion
+    const putGate = putStale ? null : kanbanWaitingGate(id, before, data.status, who.actor, { reasonGiven: false })
     if (putGate?.mode === 'block') { json(res, kanbanWaitingGateRefusal(), 409); return true }
     const written = writeKanbanCard(id, data, who.actor, expectedVersion)
     if (written.ok) {

@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { Readable } from 'node:stream'
 import { initDatabase, getDb, WAITING_REASON_WINDOW_SEC } from '../db.js'
-import { tryHandleKanban, KANBAN_WAITING_REASON_WINDOW_SEC, kanbanWaitingReasonMode } from '../web/routes/kanban.js'
+import { tryHandleKanban, KANBAN_WAITING_REASON_WINDOW_SEC, kanbanWaitingReasonMode, kanbanMoveInstructions } from '../web/routes/kanban.js'
 import { MAIN_AGENT_ID } from '../config.js'
 import { getSettingDefinition } from '../config-registry.js'
 import type { RouteContext } from '../web/routes/types.js'
@@ -212,6 +212,34 @@ describe('agent PUT to waiting', () => {
     const out = await call(`/api/kanban/${CARD}`, 'PUT', { status: 'waiting', title: 'új cím', actor: AGENT })
     expect(out.status).toBe(200)
     expect(systemComments()).toBe(0)
+  })
+  for (const mode of ['warn', 'block']) {
+    it(`W22 ${mode}: a stale expected_version wins over the gate (as status_conflict does on /move): 409 stale_version, no comment`, async () => {
+      modes.values.KANBAN_WAITING_REASON_MODE = mode
+      const v = readCard().version as number
+      const out = await call(`/api/kanban/${CARD}`, 'PUT', { status: 'waiting', actor: AGENT, expected_version: v + 7 })
+      expect(out.status).toBe(409)
+      expect(out.body.conflict).toBe('stale_version')
+      expect(out.body.error).not.toBe('waiting_reason_required')
+      expect(readCard().status).toBe('in_progress')
+      expect(systemComments()).toBe(0)
+    })
+  }
+  it('W23 block: the current expected_version still meets the gate', async () => {
+    modes.values.KANBAN_WAITING_REASON_MODE = 'block'
+    const out = await call(`/api/kanban/${CARD}`, 'PUT', { status: 'waiting', actor: AGENT, expected_version: readCard().version })
+    expect(out.status).toBe(409)
+    expect(out.body.error).toBe('waiting_reason_required')
+  })
+})
+
+describe('the agent recipe names both 409 answers of the waiting step (review N4)', () => {
+  it('W24 the waiting step tells status_conflict and waiting_reason_required apart', () => {
+    const text = kanbanMoveInstructions(CARD, AGENT)
+    const step = text.split('\n').find((l) => l.includes('"FAIL: HTTP 409" és "status_conflict"'))
+    expect(step).toBeDefined()
+    expect(step).toContain('"waiting_reason_required"')
+    expect(step).toContain('a) lépés kommentje')
   })
 })
 
